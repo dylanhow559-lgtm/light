@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BLE Light Switch</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap');
+
+  :root {
+    --off-color: #1a1a2e;
+    --on-color: #f5c842;
+    --accent: #f5c842;
+    --bg: #0d0d0d;
+    --panel: #141414;
+    --border: #2a2a2a;
+    --text: #e0e0e0;
+    --dim: #555;
+    --red: #ff4444;
+    --green: #44ff88;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Share Tech Mono', monospace;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.15) 2px,
+      rgba(0,0,0,0.15) 4px
+    );
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  .container {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 32px;
+    width: 100%;
+    max-width: 400px;
+    padding: 24px;
+  }
+
+  .header {
+    text-align: center;
+  }
+
+  .header h1 {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 1.1rem;
+    font-weight: 900;
+    letter-spacing: 0.3em;
+    color: var(--accent);
+    text-transform: uppercase;
+    text-shadow: 0 0 20px rgba(245,200,66,0.5);
+  }
+
+  .header p {
+    font-size: 0.65rem;
+    color: var(--dim);
+    letter-spacing: 0.15em;
+    margin-top: 4px;
+  }
+
+  /* Status bar */
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 10px 20px;
+    width: 100%;
+    font-size: 0.7rem;
+    letter-spacing: 0.1em;
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--dim);
+    transition: all 0.3s;
+    flex-shrink: 0;
+  }
+
+  .status-dot.connected {
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+    animation: pulse 2s infinite;
+  }
+
+  .status-dot.error {
+    background: var(--red);
+    box-shadow: 0 0 8px var(--red);
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  #status-text {
+    flex: 1;
+    color: var(--dim);
+    transition: color 0.3s;
+  }
+
+  #status-text.connected { color: var(--green); }
+  #status-text.error { color: var(--red); }
+
+  /* The main switch panel */
+  .switch-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 40px 30px;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 36px;
+    position: relative;
+  }
+
+  .switch-panel::before {
+    content: 'SWITCH CONTROL';
+    position: absolute;
+    top: -1px;
+    left: 20px;
+    background: var(--panel);
+    padding: 0 8px;
+    font-size: 0.55rem;
+    letter-spacing: 0.2em;
+    color: var(--dim);
+    transform: translateY(-50%);
+  }
+
+  /* Big toggle switch */
+  .toggle-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .toggle-label {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 2.5rem;
+    font-weight: 900;
+    letter-spacing: 0.1em;
+    color: var(--dim);
+    transition: all 0.4s;
+    text-shadow: none;
+  }
+
+  .toggle-label.on {
+    color: var(--on-color);
+    text-shadow: 0 0 30px rgba(245,200,66,0.7), 0 0 60px rgba(245,200,66,0.3);
+  }
+
+  /* Physical switch toggle */
+  .switch-toggle {
+    position: relative;
+    width: 100px;
+    height: 56px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .switch-toggle input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+    position: absolute;
+  }
+
+  .slider {
+    position: absolute;
+    inset: 0;
+    background: #1a1a1a;
+    border: 2px solid #333;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    border-radius: 0;
+  }
+
+  .slider::before {
+    content: '';
+    position: absolute;
+    height: 44px;
+    width: 44px;
+    left: 4px;
+    bottom: 4px;
+    background: #333;
+    border: 1px solid #444;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  input:checked + .slider {
+    background: rgba(245,200,66,0.1);
+    border-color: var(--on-color);
+    box-shadow: 0 0 20px rgba(245,200,66,0.2), inset 0 0 20px rgba(245,200,66,0.05);
+  }
+
+  input:checked + .slider::before {
+    transform: translateX(44px);
+    background: var(--on-color);
+    border-color: var(--on-color);
+    box-shadow: 0 0 15px rgba(245,200,66,0.6);
+  }
+
+  .switch-toggle:not(.disabled):hover .slider::before {
+    box-shadow: 0 0 10px rgba(245,200,66,0.3);
+  }
+
+  .switch-toggle.disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+
+  /* Quick action buttons */
+  .quick-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    width: 100%;
+  }
+
+  .btn {
+    padding: 14px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--dim);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.15em;
+    cursor: pointer;
+    transition: all 0.2s;
+    text-transform: uppercase;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .btn::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: currentColor;
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+
+  .btn:hover:not(:disabled)::before { opacity: 0.05; }
+  .btn:active:not(:disabled)::before { opacity: 0.12; }
+
+  .btn:disabled {
+    opacity: 0.25;
+    cursor: not-allowed;
+  }
+
+  .btn.on-btn {
+    border-color: rgba(245,200,66,0.3);
+    color: var(--on-color);
+  }
+  .btn.on-btn:hover:not(:disabled) {
+    border-color: var(--on-color);
+    box-shadow: 0 0 12px rgba(245,200,66,0.2);
+  }
+
+  .btn.off-btn {
+    border-color: rgba(255,68,68,0.3);
+    color: #ff6666;
+  }
+  .btn.off-btn:hover:not(:disabled) {
+    border-color: var(--red);
+    box-shadow: 0 0 12px rgba(255,68,68,0.2);
+  }
+
+  /* Connect button */
+  .connect-btn {
+    width: 100%;
+    padding: 16px;
+    background: transparent;
+    border: 1px solid rgba(245,200,66,0.4);
+    color: var(--accent);
+    font-family: 'Orbitron', sans-serif;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.3s;
+    position: relative;
+  }
+
+  .connect-btn:hover {
+    background: rgba(245,200,66,0.05);
+    border-color: var(--accent);
+    box-shadow: 0 0 20px rgba(245,200,66,0.15);
+  }
+
+  .connect-btn:active { transform: scale(0.99); }
+
+  .connect-btn.connected {
+    border-color: rgba(68,255,136,0.4);
+    color: var(--green);
+  }
+
+  .connect-btn.connected:hover {
+    background: rgba(68,255,136,0.05);
+    border-color: var(--green);
+    box-shadow: 0 0 20px rgba(68,255,136,0.15);
+  }
+
+  /* Log */
+  .log-panel {
+    width: 100%;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 12px;
+    font-size: 0.6rem;
+    color: var(--dim);
+    letter-spacing: 0.05em;
+    line-height: 1.8;
+    max-height: 100px;
+    overflow-y: auto;
+    position: relative;
+  }
+
+  .log-panel::before {
+    content: 'LOG';
+    position: absolute;
+    top: -1px;
+    left: 12px;
+    background: var(--panel);
+    padding: 0 6px;
+    font-size: 0.55rem;
+    letter-spacing: 0.2em;
+    color: var(--dim);
+    transform: translateY(-50%);
+  }
+
+  .log-entry { display: flex; gap: 8px; }
+  .log-time { color: #333; flex-shrink: 0; }
+  .log-msg.ok { color: var(--green); }
+  .log-msg.err { color: var(--red); }
+  .log-msg.info { color: var(--dim); }
+  .log-msg.cmd { color: var(--accent); }
+
+  /* Compat warning */
+  .compat-warning {
+    width: 100%;
+    background: rgba(255,68,68,0.05);
+    border: 1px solid rgba(255,68,68,0.3);
+    padding: 12px 16px;
+    font-size: 0.6rem;
+    color: #ff8888;
+    letter-spacing: 0.05em;
+    line-height: 1.7;
+    display: none;
+  }
+
+  /* Servo visual */
+  .servo-viz {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .servo-arc {
+    width: 80px;
+    height: 40px;
+    position: relative;
+  }
+
+  .servo-needle {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    width: 2px;
+    height: 38px;
+    background: var(--dim);
+    transform-origin: bottom center;
+    transform: translateX(-50%) rotate(-30deg);
+    transition: transform 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+    border-radius: 2px 2px 0 0;
+  }
+
+  .servo-needle.on {
+    background: var(--on-color);
+    box-shadow: 0 0 6px rgba(245,200,66,0.5);
+    transform: translateX(-50%) rotate(30deg);
+  }
+
+  .servo-base {
+    width: 16px;
+    height: 6px;
+    background: #333;
+    border-radius: 2px;
+    margin-top: -2px;
+  }
+
+  .servo-label {
+    font-size: 0.55rem;
+    color: var(--dim);
+    letter-spacing: 0.15em;
+  }
+
+  /* BT icon */
+  .bt-icon {
+    font-size: 1rem;
+    opacity: 0.6;
+  }
+
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #333; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <div class="header">
+    <h1>⚡ Light Switch</h1>
+    <p>BLE SERVO CONTROLLER · HM-10</p>
+  </div>
+
+  <div id="compat-warning" class="compat-warning">
+    ⚠ Web Bluetooth requires Chrome/Edge on desktop or Chrome Android.
+    Firefox, Safari, and iOS are not supported. Try opening this in Chrome.
+  </div>
+
+  <div class="status-bar">
+    <div class="status-dot" id="status-dot"></div>
+    <span id="status-text">DISCONNECTED</span>
+    <span class="bt-icon">⬡</span>
+  </div>
+
+  <div class="switch-panel">
+    <div class="toggle-wrap">
+      <div class="toggle-label" id="switch-label">OFF</div>
+
+      <label class="switch-toggle disabled" id="toggle-wrap">
+        <input type="checkbox" id="main-toggle" onchange="handleToggle(this.checked)">
+        <span class="slider"></span>
+      </label>
+
+      <div class="servo-viz">
+        <div class="servo-arc">
+          <div class="servo-needle" id="servo-needle"></div>
+        </div>
+        <div class="servo-base"></div>
+        <div class="servo-label">SERVO</div>
+      </div>
+    </div>
+
+    <div class="quick-actions">
+      <button class="btn on-btn" id="btn-on" onclick="sendCommand('1')" disabled>▶ TURN ON</button>
+      <button class="btn off-btn" id="btn-off" onclick="sendCommand('0')" disabled>■ TURN OFF</button>
+    </div>
+  </div>
+
+  <button class="connect-btn" id="connect-btn" onclick="toggleConnection()">
+    ◈ CONNECT TO HM-10
+  </button>
+
+  <div class="log-panel" id="log">
+    <div class="log-entry">
+      <span class="log-time">--:--:--</span>
+      <span class="log-msg info">Waiting for connection...</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  let device = null;
+  let characteristic = null;
+  let isConnected = false;
+  let switchOn = false;
+
+  // HM-10 BLE UUIDs
+  const SERVICE_UUID = '0000ffe0-0000-1000-8000-00805f9b34fb';
+  const CHAR_UUID    = '0000ffe1-0000-1000-8000-00805f9b34fb';
+
+  function log(msg, type = 'info') {
+    const panel = document.getElementById('log');
+    const now = new Date();
+    const time = now.toTimeString().slice(0,8);
+    const entry = document.createElement('div');
+    entry.className = 'log-entry';
+    entry.innerHTML = `<span class="log-time">${time}</span><span class="log-msg ${type}">${msg}</span>`;
+    panel.appendChild(entry);
+    panel.scrollTop = panel.scrollHeight;
+    // Keep log short
+    while (panel.children.length > 30) panel.removeChild(panel.children[1]);
+  }
+
+  function setConnected(connected) {
+    isConnected = connected;
+    const dot = document.getElementById('status-dot');
+    const statusText = document.getElementById('status-text');
+    const connectBtn = document.getElementById('connect-btn');
+    const toggleWrap = document.getElementById('toggle-wrap');
+    const btnOn = document.getElementById('btn-on');
+    const btnOff = document.getElementById('btn-off');
+
+    if (connected) {
+      dot.className = 'status-dot connected';
+      statusText.textContent = 'CONNECTED · ' + (device?.name || 'HM-10');
+      statusText.className = 'connected';
+      connectBtn.textContent = '✕ DISCONNECT';
+      connectBtn.className = 'connect-btn connected';
+      toggleWrap.classList.remove('disabled');
+      btnOn.disabled = false;
+      btnOff.disabled = false;
+    } else {
+      dot.className = 'status-dot';
+      statusText.textContent = 'DISCONNECTED';
+      statusText.className = '';
+      connectBtn.textContent = '◈ CONNECT TO HM-10';
+      connectBtn.className = 'connect-btn';
+      toggleWrap.classList.add('disabled');
+      btnOn.disabled = true;
+      btnOff.disabled = true;
+    }
+  }
+
+  function updateSwitchUI(on) {
+    switchOn = on;
+    const label = document.getElementById('switch-label');
+    const toggle = document.getElementById('main-toggle');
+    const needle = document.getElementById('servo-needle');
+
+    label.textContent = on ? 'ON' : 'OFF';
+    label.className = 'toggle-label' + (on ? ' on' : '');
+    toggle.checked = on;
+    needle.className = 'servo-needle' + (on ? ' on' : '');
+  }
+
+  async function toggleConnection() {
+    if (isConnected) {
+      await disconnect();
+    } else {
+      await connect();
+    }
+  }
+
+  async function connect() {
+    if (!navigator.bluetooth) {
+      document.getElementById('compat-warning').style.display = 'block';
+      log('Web Bluetooth not supported in this browser', 'err');
+      return;
+    }
+
+    try {
+      log('Scanning for HM-10...', 'info');
+      document.getElementById('connect-btn').textContent = '⟳ SCANNING...';
+
+      device = await navigator.bluetooth.requestDevice({
+        filters: [
+          { name: 'HMSoft' },
+          { name: 'HM-10' },
+          { name: 'BT05' },
+          { services: [SERVICE_UUID] }
+        ],
+        optionalServices: [SERVICE_UUID]
+      });
+
+      log(`Found: ${device.name || 'Unknown'}`, 'ok');
+      device.addEventListener('gattserverdisconnected', onDisconnected);
+
+      const server = await device.gatt.connect();
+      log('GATT connected', 'ok');
+
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      characteristic = await service.getCharacteristic(CHAR_UUID);
+
+      // Listen for incoming data (state replies)
+      await characteristic.startNotifications();
+      characteristic.addEventListener('characteristicvaluechanged', onData);
+
+      setConnected(true);
+      log('Ready to control switch!', 'ok');
+
+    } catch (err) {
+      log(`Error: ${err.message}`, 'err');
+      document.getElementById('connect-btn').textContent = '◈ CONNECT TO HM-10';
+      device = null;
+      characteristic = null;
+    }
+  }
+
+  async function disconnect() {
+    if (device && device.gatt.connected) {
+      device.gatt.disconnect();
+    }
+  }
+
+  function onDisconnected() {
+    setConnected(false);
+    characteristic = null;
+    log('Disconnected', 'err');
+  }
+
+  function onData(event) {
+    const decoder = new TextDecoder();
+    const value = decoder.decode(event.target.value).trim();
+    log(`← ${value}`, 'info');
+
+    if (value.includes('STATE:ON')) updateSwitchUI(true);
+    if (value.includes('STATE:OFF')) updateSwitchUI(false);
+  }
+
+  async function sendCommand(cmd) {
+    if (!characteristic) {
+      log('Not connected!', 'err');
+      return;
+    }
+    try {
+      const encoder = new TextEncoder();
+      await characteristic.writeValue(encoder.encode(cmd));
+      const on = cmd === '1';
+      log(`→ CMD: ${cmd === '1' ? 'TURN ON' : 'TURN OFF'}`, 'cmd');
+      updateSwitchUI(on);
+    } catch (err) {
+      log(`Send error: ${err.message}`, 'err');
+    }
+  }
+
+  function handleToggle(checked) {
+    sendCommand(checked ? '1' : '0');
+  }
+
+  // Check browser compat on load
+  window.addEventListener('load', () => {
+    if (!navigator.bluetooth) {
+      document.getElementById('compat-warning').style.display = 'block';
+    }
+  });
+</script>
+</body>
+</html>
